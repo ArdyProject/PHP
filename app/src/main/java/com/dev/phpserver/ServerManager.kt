@@ -40,6 +40,9 @@ object ServerManager {
     private const val KEY_AUTO_START = "auto_start"
     private const val KEY_PHP_PORT = "php_port"
     private const val KEY_MYSQL_PORT = "mysql_port"
+    private const val KEY_ONBOARDING_SEEN = "onboarding_seen"
+
+    private var appContext: Context? = null
 
     private var phpProcess: Process? = null
     private var mysqlProcess: Process? = null
@@ -70,6 +73,7 @@ object ServerManager {
     val isInstallingPma = _isInstallingPma.asStateFlow()
 
     fun init(context: Context) {
+        appContext = context.applicationContext
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val defaultRoot = File(Environment.getExternalStorageDirectory(), "htdocs").absolutePath
         _documentRoot.value = prefs.getString(KEY_ROOT_PATH, defaultRoot) ?: defaultRoot
@@ -78,6 +82,15 @@ object ServerManager {
 
         ensureDefaultWebRoot(_documentRoot.value)
         ensureDefaultConfigs(context)
+    }
+
+    fun isOnboardingSeen(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ONBOARDING_SEEN, false)
+
+    fun setOnboardingSeen(context: Context, seen: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_ONBOARDING_SEEN, seen).apply()
     }
 
     fun isAutoStartEnabled(context: Context): Boolean =
@@ -435,6 +448,7 @@ object ServerManager {
 
                 phpProcess = pb.start()
                 _isPhpRunning.value = true
+                appContext?.let { ServerForegroundService.refreshNotification(it) }
                 addLog("PHP", "PHP Server berjalan di http://0.0.0.0:$port (Root: $root)")
 
                 streamOutput(phpProcess!!, "PHP") {
@@ -452,6 +466,7 @@ object ServerManager {
         phpProcess?.destroy()
         phpProcess = null
         _isPhpRunning.value = false
+        appContext?.let { ServerForegroundService.refreshNotification(it) }
     }
 
     fun startMysql(context: Context) {
@@ -493,6 +508,7 @@ object ServerManager {
 
                 mysqlProcess = pb.start()
                 _isMysqlRunning.value = true
+                appContext?.let { ServerForegroundService.refreshNotification(it) }
                 addLog("MYSQL", "MySQL/MariaDB aktif di 127.0.0.1:$port")
 
                 streamOutput(mysqlProcess!!, "MYSQL") {
@@ -510,6 +526,7 @@ object ServerManager {
         mysqlProcess?.destroy()
         mysqlProcess = null
         _isMysqlRunning.value = false
+        appContext?.let { ServerForegroundService.refreshNotification(it) }
     }
 
     suspend fun executeSql(context: Context, query: String): SqlResult = withContext(Dispatchers.IO) {

@@ -1,10 +1,14 @@
 package com.dev.phpserver
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,6 +20,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -25,12 +30,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -51,16 +60,84 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+fun hasNotificationPermission(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }
+}
+
+fun hasAllFilesPermission(): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+    } else {
+        true
+    }
+}
+
+fun isBatteryOptimizationIgnored(context: Context): Boolean {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    return pm.isIgnoringBatteryOptimizations(context.packageName)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainAppScreen() {
+    val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("Server", "Logs", "SQL", "Config", "Device")
+
+    var showGuideDialog by remember {
+        mutableStateOf(!ServerManager.isOnboardingSeen(context))
+    }
+    var notifGranted by remember { mutableStateOf(hasNotificationPermission(context)) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notifGranted = granted
+        if (granted) {
+            ServerForegroundService.refreshNotification(context)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission(context)) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    if (showGuideDialog) {
+        UserGuideDialog(
+            notifGranted = notifGranted,
+            onRequestNotif = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
+            onDismiss = {
+                ServerManager.setOnboardingSeen(context, true)
+                showGuideDialog = false
+                ServerForegroundService.refreshNotification(context)
+            }
+        )
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("PocketPHP & MySQL Server", fontWeight = FontWeight.Bold) },
+                title = { Text("PocketPHP & MySQL", fontWeight = FontWeight.Bold) },
+                actions = {
+                    TextButton(onClick = { showGuideDialog = true }) {
+                        Icon(Icons.Default.HelpOutline, contentDescription = "Panduan")
+                        Spacer(Modifier.width(4.dp))
+                        Text("Panduan")
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant
                 )
@@ -88,7 +165,15 @@ fun MainAppScreen() {
     ) { padding ->
         Box(modifier = Modifier.padding(padding).fillMaxSize()) {
             when (selectedTab) {
-                0 -> ServerControlTab()
+                0 -> ServerControlTab(
+                    notifGranted = notifGranted,
+                    onRequestNotif = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                    onOpenGuide = { showGuideDialog = true }
+                )
                 1 -> ServerLogsTab()
                 2 -> SqlConsoleTab()
                 3 -> ConfigAndToolsTab()
@@ -99,7 +184,281 @@ fun MainAppScreen() {
 }
 
 @Composable
-fun ServerControlTab() {
+fun UserGuideDialog(
+    notifGranted: Boolean,
+    onRequestNotif: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var currentStep by remember { mutableIntStateOf(0) }
+    var storageGranted by remember { mutableStateOf(hasAllFilesPermission()) }
+    var batteryIgnored by remember { mutableStateOf(isBatteryOptimizationIgnored(context)) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            storageGranted = hasAllFilesPermission()
+            batteryIgnored = isBatteryOptimizationIgnored(context)
+            delay(1000L)
+        }
+    }
+
+    val totalSteps = 4
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.84f),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1F24))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Header Panduan
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Panduan PocketPHP & MySQL",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Default.Close, contentDescription = "Tutup")
+                        }
+                    }
+
+                    // Indikator Langkah
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        repeat(totalSteps) { idx ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(5.dp)
+                                    .background(
+                                        color = if (idx <= currentStep) MaterialTheme.colorScheme.primary else Color(0xFF343A40),
+                                        shape = RoundedCornerShape(4.dp)
+                                    )
+                            )
+                        }
+                    }
+                    Text(
+                        "Langkah ${currentStep + 1} dari $totalSteps",
+                        fontSize = 12.sp,
+                        color = Color(0xFF90A4AE)
+                    )
+                }
+
+                // Isi Langkah Panduan
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    when (currentStep) {
+                        0 -> {
+                            GuideSectionHeader(Icons.Default.NotificationsActive, "1. Server Aktif di Latar Belakang & Notifikasi")
+                            GuideBulletCard(
+                                title = "Tetap Hidup Walau Aplikasi Ditutup",
+                                desc = "Saat aplikasi dibuka, server PHP (port 8080) dan MySQL (port 3306) otomatis menyala. Jika kamu menutup/menghapus aplikasi dari Recent Apps, server TETAP BERJALAN di latar belakang."
+                            )
+                            GuideBulletCard(
+                                title = "Tombol 'Berhenti' di Bar Notifikasi",
+                                desc = "Tarik panel notifikasi HP dari atas layar. Akan muncul notifikasi 'PocketPHP & MySQL Server' lengkap dengan tombol 'Berhenti' untuk mematikan server kapan saja tanpa perlu membuka aplikasi lagi."
+                            )
+                            GuideBulletCard(
+                                title = "Cek Status Server",
+                                desc = "Buka tab 'Logs' di bagian bawah untuk melihat log PHP dan MySQL secara langsung (real-time)."
+                            )
+                        }
+                        1 -> {
+                            GuideSectionHeader(Icons.Default.Security, "2. Aktifkan Izin Wajib Agar Lancar")
+                            Text(
+                                "Tekan tombol di bawah ini untuk memberikan izin yang dibutuhkan Android:",
+                                fontSize = 13.sp,
+                                color = Color(0xFFCFD8DC)
+                            )
+
+                            // Izin Notifikasi
+                            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF252A30))) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Izin Notifikasi (Bar Status)", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        Text(
+                                            if (notifGranted) "AKTIF" else "BELUM",
+                                            color = if (notifGranted) Color(0xFF4CAF50) else Color(0xFFFFB74D),
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Text("Wajib agar tombol 'Berhenti' muncul di bar notifikasi HP.", fontSize = 12.sp)
+                                    if (!notifGranted) {
+                                        Button(onClick = onRequestNotif, modifier = Modifier.fillMaxWidth()) {
+                                            Text("Izinkan Notifikasi")
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Izin Penyimpanan
+                            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF252A30))) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Izin Akses Semua File", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        Text(
+                                            if (storageGranted) "AKTIF" else "BELUM",
+                                            color = if (storageGranted) Color(0xFF4CAF50) else Color(0xFFFFB74D),
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Text("Wajib agar PHP bisa membaca & menjalankan file project di memori HP.", fontSize = 12.sp)
+                                    if (!storageGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                        Button(
+                                            onClick = {
+                                                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                                                    data = Uri.parse("package:${context.packageName}")
+                                                }
+                                                context.startActivity(intent)
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) { Text("Izinkan Akses File") }
+                                    }
+                                }
+                            }
+                        }
+                        2 -> {
+                            GuideSectionHeader(Icons.Default.Code, "3. Cara Menjalankan Project PHP & MySQL")
+                            GuideBulletCard(
+                                title = "1. Lokasi Folder Project (DocumentRoot)",
+                                desc = "Secara default folder web berada di /storage/emulated/0/htdocs. Kamu bisa menggantinya ke folder mana pun lewat tombol 'Pilih Folder Root Manual' di tab Server."
+                            )
+                            GuideBulletCard(
+                                title = "2. Buka Website di Browser HP",
+                                desc = "Buka Chrome dan ketik http://127.0.0.1:8080 (atau tekan tombol 'Buka Web'). Perangkat lain dalam 1 jaringan WiFi juga bisa mengakses lewat alamat IP WiFi yang tertera di tab Server."
+                            )
+                            GuideBulletCard(
+                                title = "3. Koneksi Database MySQL & phpMyAdmin",
+                                desc = "Gunakan konfigurasi koneksi berikut di script PHP kamu:\n• Host: 127.0.0.1\n• Port: 3306\n• Username: root\n• Password: (kosongkan)\n\nUntuk mengelola tabel secara visual, buka tab Config -> tekan 'Install phpMyAdmin' -> tekan 'Buka PMA'."
+                            )
+                        }
+                        3 -> {
+                            GuideSectionHeader(Icons.Default.BatteryChargingFull, "4. Tips Agar Server Tidak Dimatikan Sistem HP")
+                            GuideBulletCard(
+                                title = "Bebaskan dari Pembatasan Baterai",
+                                desc = "Beberapa merek HP (Xiaomi, Oppo, Vivo, Realme, Samsung) sering mematikan aplikasi latar belakang untuk menghemat baterai. Tekan tombol di bawah agar sistem tidak mematikan server saat aplikasi ditutup."
+                            )
+                            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF252A30))) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Status Optimasi Baterai", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        Text(
+                                            if (batteryIgnored) "BEBAS (AMAN)" else "DIBATASI",
+                                            color = if (batteryIgnored) Color(0xFF4CAF50) else Color(0xFFFFB74D),
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    if (!batteryIgnored) {
+                                        Button(
+                                            onClick = {
+                                                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                                    data = Uri.parse("package:${context.packageName}")
+                                                }
+                                                context.startActivity(intent)
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) { Text("Nonaktifkan Pembatasan Baterai") }
+                                    }
+                                }
+                            }
+                            GuideBulletCard(
+                                title = "Kunci Aplikasi di Recent Apps (Opsional)",
+                                desc = "Buka tampilan Recent Apps di HP kamu, tekan tahan ikon PocketPHP Server, lalu pilih ikon Gembok (Lock) agar server tetap aktif 24 jam."
+                            )
+                        }
+                    }
+                }
+
+                // Navigasi Bawah Panduan
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (currentStep > 0) {
+                        OutlinedButton(
+                            onClick = { currentStep-- },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Sebelumnya")
+                        }
+                    } else {
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Lewati")
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            if (currentStep < totalSteps - 1) {
+                                currentStep++
+                            } else {
+                                onDismiss()
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (currentStep < totalSteps - 1) "Lanjut" else "Mulai Gunakan")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GuideSectionHeader(icon: ImageVector, title: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    }
+}
+
+@Composable
+fun GuideBulletCard(title: String, desc: String) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF252A30))) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
+            Text(desc, fontSize = 12.sp, color = Color(0xFFCFD8DC), lineHeight = 17.sp)
+        }
+    }
+}
+
+@Composable
+fun ServerControlTab(
+    notifGranted: Boolean,
+    onRequestNotif: () -> Unit,
+    onOpenGuide: () -> Unit
+) {
     val context = LocalContext.current
     val phpRunning by ServerManager.isPhpRunning.collectAsState()
     val mysqlRunning by ServerManager.isMysqlRunning.collectAsState()
@@ -119,6 +478,25 @@ fun ServerControlTab() {
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Banner Izin Notifikasi Android 13+
+        if (!notifGranted) {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1D3557))) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Aktifkan izin notifikasi agar tombol 'Berhenti' tampil di bar notifikasi HP.",
+                        modifier = Modifier.weight(1f),
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = onRequestNotif) { Text("Aktifkan") }
+                }
+            }
+        }
+
+        // Banner Izin Akses Semua File Android 11+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF4A2511))) {
                 Row(
@@ -130,6 +508,7 @@ fun ServerControlTab() {
                         modifier = Modifier.weight(1f),
                         fontSize = 13.sp
                     )
+                    Spacer(Modifier.width(8.dp))
                     Button(onClick = {
                         val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
                             data = Uri.parse("package:${context.packageName}")
@@ -142,7 +521,19 @@ fun ServerControlTab() {
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Kontrol Server Utama", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Kontrol Server Utama",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    AssistChip(
+                        onClick = onOpenGuide,
+                        label = { Text("Cara Pakai", fontSize = 11.sp) },
+                        leadingIcon = { Icon(Icons.Default.MenuBook, null, modifier = Modifier.size(16.dp)) }
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { ServerForegroundService.start(context) },
