@@ -139,7 +139,13 @@ object ServerManager {
 
     fun getDefaultPhpIni(context: Context): String {
         val tmpPath = context.cacheDir.absolutePath
+        val nativeDir = context.applicationInfo.nativeLibraryDir
         val mysqlPort = getMysqlPort(context)
+        val extLines = try {
+            context.assets.open("php_extensions.txt").bufferedReader().readLines()
+                .filter { it.isNotBlank() && !it.contains("opcache") }
+                .joinToString("\n") { "extension=$it" }
+        } catch (_: Exception) { "" }
         return """
             memory_limit = 256M
             upload_max_filesize = 64M
@@ -147,6 +153,8 @@ object ServerManager {
             max_execution_time = 120
             display_errors = On
             error_reporting = E_ALL
+            extension_dir = "$nativeDir"
+            $extLines
             sys_temp_dir = "$tmpPath"
             session.save_path = "$tmpPath"
             upload_tmp_dir = "$tmpPath"
@@ -170,6 +178,8 @@ object ServerManager {
             port = $mysqlPort
             bind-address = 127.0.0.1
             skip-grant-tables
+            skip-name-resolve
+            performance-schema = OFF
             innodb-buffer-pool-size = 64M
             max-connections = 30
             character-set-server = utf8mb4
