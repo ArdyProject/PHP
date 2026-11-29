@@ -18,3 +18,7 @@ Aplikasi web server lokal **PHP + MySQL (MariaDB)** langsung di perangkat Androi
 3. **Akses di Browser:** Buka `http://127.0.0.1:8080` di browser HP.
 4. **Koneksi MySQL:** Gunakan host `127.0.0.1`, port `3306`, user `root`, password kosong `""` (atau pasang **phpMyAdmin** di tab **Config**).
 5. **Mematikan Server:** Tarik bar notifikasi HP dari atas lalu tekan tombol **Berhenti**, atau tekan **Stop Semua** di tab **Server**.
+
+## Developer
+- **Nama:** Ardy Lasro Ganda Sihombing (Ar Dev)
+- **Created:** 30 November 2026

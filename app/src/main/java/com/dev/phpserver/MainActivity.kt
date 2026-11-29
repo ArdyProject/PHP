@@ -1,6 +1,8 @@
 package com.dev.phpserver
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,11 +12,16 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,7 +36,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -89,7 +99,7 @@ fun isBatteryOptimizationIgnored(context: Context): Boolean {
 fun MainAppScreen() {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Server", "Logs", "SQL", "Config", "Device")
+    val tabs = listOf("Server", "Logs", "SQL", "Config", "Device", "Dev")
 
     var showGuideDialog by remember {
         mutableStateOf(!ServerManager.isOnboardingSeen(context))
@@ -130,7 +140,20 @@ fun MainAppScreen() {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("PocketPHP & MySQL", fontWeight = FontWeight.Bold) },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(id = R.drawable.app_logo),
+                            contentDescription = "Logo Aplikasi",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text("PocketPHP & MySQL", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    }
+                },
                 actions = {
                     TextButton(onClick = { showGuideDialog = true }) {
                         Icon(Icons.Default.HelpOutline, contentDescription = "Panduan")
@@ -151,13 +174,21 @@ fun MainAppScreen() {
                         1 -> Icons.Default.Terminal
                         2 -> Icons.Default.Storage
                         3 -> Icons.Default.Settings
-                        else -> Icons.Default.Memory
+                        4 -> Icons.Default.Memory
+                        else -> Icons.Default.Person
                     }
                     NavigationBarItem(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
                         icon = { Icon(icon, contentDescription = title) },
-                        label = { Text(title, fontSize = 11.sp) }
+                        label = {
+                            Text(
+                                text = title,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     )
                 }
             }
@@ -178,6 +209,7 @@ fun MainAppScreen() {
                 2 -> SqlConsoleTab()
                 3 -> ConfigAndToolsTab()
                 4 -> DiagnosticsTab()
+                5 -> DeveloperInfoTab()
             }
         }
     }
@@ -835,11 +867,20 @@ fun ConfigAndToolsTab() {
 
 @Composable
 fun ServerLogsTab() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val logs by ServerManager.logs.collectAsState()
     var filter by remember { mutableStateOf("ALL") }
+    var copiedFeedback by remember { mutableStateOf(false) }
 
     val filteredLogs = remember(logs, filter) {
         if (filter == "ALL") logs else logs.filter { it.source == filter }
+    }
+
+    fun copyToClipboard(label: String, text: String, toastMessage: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
@@ -848,14 +889,53 @@ fun ServerLogsTab() {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            listOf("ALL", "PHP", "MYSQL", "SYS").forEach { tag ->
-                FilterChip(
-                    selected = filter == tag,
-                    onClick = { filter = tag },
-                    label = { Text(tag) }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf("ALL", "PHP", "MYSQL", "SYS").forEach { tag ->
+                    FilterChip(
+                        selected = filter == tag,
+                        onClick = { filter = tag },
+                        label = { Text(tag, fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            FilledTonalButton(
+                enabled = filteredLogs.isNotEmpty(),
+                onClick = {
+                    val allText = filteredLogs.joinToString("\n") {
+                        "[${it.timestamp}] [${it.source}] ${it.message}"
+                    }
+                    copyToClipboard(
+                        label = "PocketPHP Logs ($filter)",
+                        text = allText,
+                        toastMessage = "Semua log ($filter) berhasil disalin (${filteredLogs.size} baris)"
+                    )
+                    copiedFeedback = true
+                    scope.launch {
+                        delay(1500L)
+                        copiedFeedback = false
+                    }
+                },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    imageVector = if (copiedFeedback) Icons.Default.Check else Icons.Default.ContentCopy,
+                    contentDescription = "Salin Log",
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (copiedFeedback) "Tersalin" else "Salin Log",
+                    fontSize = 12.sp
                 )
             }
-            Spacer(Modifier.weight(1f))
+
             IconButton(onClick = { ServerManager.clearLogs() }) {
                 Icon(Icons.Default.DeleteSweep, contentDescription = "Hapus Log")
             }
@@ -864,10 +944,11 @@ fun ServerLogsTab() {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF101214))
+                .background(Color(0xFF101214), RoundedCornerShape(8.dp))
                 .padding(8.dp)
         ) {
             items(filteredLogs) { entry ->
+                val lineText = "[${entry.timestamp}] [${entry.source}] ${entry.message}"
                 val color = when {
                     entry.isError -> Color(0xFFFF6B6B)
                     entry.source == "PHP" -> Color(0xFF64B5F6)
@@ -875,11 +956,20 @@ fun ServerLogsTab() {
                     else -> Color(0xFFB0BEC5)
                 }
                 Text(
-                    text = "[${entry.timestamp}] [${entry.source}] ${entry.message}",
+                    text = lineText,
                     color = color,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
-                    modifier = Modifier.padding(vertical = 2.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            copyToClipboard(
+                                label = "Log Entry",
+                                text = lineText,
+                                toastMessage = "Baris log disalin ke clipboard"
+                            )
+                        }
+                        .padding(vertical = 3.dp)
                 )
             }
         }
@@ -1089,6 +1179,93 @@ fun DiagnosticsTab() {
                 Text("CPU (${data.cpuCores} Core • ${data.cpuAbi})", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 data.cpuFrequenciesMhz.forEach { freq ->
                     Text(freq, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun DeveloperInfoTab() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Spacer(Modifier.height(8.dp))
+
+        Image(
+            painter = painterResource(id = R.drawable.app_logo),
+            contentDescription = "Logo PocketPHP & MySQL Server",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(136.dp)
+                .clip(RoundedCornerShape(26.dp))
+                .border(
+                    BorderStroke(2.dp, Color(0xFF7C4DFF)),
+                    RoundedCornerShape(26.dp)
+                )
+        )
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "PocketPHP & MySQL Server",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Versi 1.0.0 • Ar Dev",
+                fontSize = 13.sp,
+                color = Color(0xFF90CAF9)
+            )
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Informasi Developer",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                HorizontalDivider(color = Color(0xFF2E343B))
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Nama Developer", fontSize = 12.sp, color = Color(0xFF90A4AE))
+                    Text(
+                        text = "Ardy Lasro Ganda Sihombing",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Brand / Studio", fontSize = 12.sp, color = Color(0xFF90A4AE))
+                    Text(
+                        text = "Ar Dev",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Tanggal Dibuat", fontSize = 12.sp, color = Color(0xFF90A4AE))
+                    Text(
+                        text = "Create 2026, 30 Nov",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
