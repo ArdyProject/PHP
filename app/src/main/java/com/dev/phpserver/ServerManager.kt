@@ -158,6 +158,11 @@ object ServerManager {
             sys_temp_dir = "$tmpPath"
             session.save_path = "$tmpPath"
             upload_tmp_dir = "$tmpPath"
+            opcache.enable = 0
+            opcache.enable_cli = 0
+            opcache.lockfile_path = "$tmpPath"
+            opcache.file_cache = "$tmpPath"
+            openssl.capath = "/system/etc/security/cacerts"
             mysqli.default_host = 127.0.0.1
             mysqli.default_port = $mysqlPort
             mysqli.default_user = root
@@ -170,10 +175,18 @@ object ServerManager {
         val tmpDir = File(context.cacheDir, "mysql_tmp").apply { mkdirs() }
         val shareDir = File(context.filesDir, "mysql_share").apply { mkdirs() }
         val mysqlPort = getMysqlPort(context)
+        val sockPath = File(tmpDir, "mysqld.sock").absolutePath
+        val pidPath = File(tmpDir, "mysqld.pid").absolutePath
         return """
+            [client]
+            port = $mysqlPort
+            socket = $sockPath
+
             [mysqld]
             datadir = ${mysqlDataDir.absolutePath}
             tmpdir = ${tmpDir.absolutePath}
+            socket = $sockPath
+            pid-file = $pidPath
             lc-messages-dir = ${shareDir.absolutePath}
             port = $mysqlPort
             bind-address = 127.0.0.1
@@ -201,10 +214,14 @@ object ServerManager {
         }
 
         val phpIni = getConfigFile(context, "php.ini")
-        if (!phpIni.exists()) phpIni.writeText(getDefaultPhpIni(context))
+        if (!phpIni.exists() || !phpIni.readText().contains("opcache.lockfile_path")) {
+            phpIni.writeText(getDefaultPhpIni(context))
+        }
 
         val myCnf = getConfigFile(context, "my.cnf")
-        if (!myCnf.exists()) myCnf.writeText(getDefaultMyCnf(context))
+        if (!myCnf.exists() || !myCnf.readText().contains("socket =")) {
+            myCnf.writeText(getDefaultMyCnf(context))
+        }
     }
 
     fun getPhpIniContent(context: Context): String {
@@ -413,6 +430,7 @@ object ServerManager {
                     "-t", root
                 )
                 pb.environment()["LD_LIBRARY_PATH"] = nativeDir
+                pb.environment()["TMPDIR"] = context.cacheDir.absolutePath
                 pb.directory(File(root))
 
                 phpProcess = pb.start()
@@ -532,8 +550,10 @@ object ServerManager {
                 query.toByteArray(Charsets.UTF_8),
                 android.util.Base64.NO_WRAP
             )
-            val pb = ProcessBuilder(phpBin.absolutePath, "-r", runnerScript, encodedQuery)
+            val phpIni = getConfigFile(context, "php.ini")
+            val pb = ProcessBuilder(phpBin.absolutePath, "-c", phpIni.absolutePath, "-r", runnerScript, encodedQuery)
             pb.environment()["LD_LIBRARY_PATH"] = nativeDir
+            pb.environment()["TMPDIR"] = context.cacheDir.absolutePath
             val proc = pb.start()
             val rawOutput = proc.inputStream.bufferedReader().readText().trim()
             proc.waitFor()
